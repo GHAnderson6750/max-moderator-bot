@@ -107,7 +107,11 @@ async def send_text(chat_id: int, text: str, buttons=None):
 async def answer_callback(callback_id: str, text: str):
     if not callback_id:
         return
-    await api("answers", params={"callback_id": callback_id}, payload={"text": text})
+    await api(
+        "answers",
+        params={"callback_id": callback_id},
+        payload={"message": {"text": text}},
+    )
 
 
 # ---------- Тексты ----------
