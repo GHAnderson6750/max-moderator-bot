@@ -22,18 +22,17 @@ logging.basicConfig(
 )
 log = logging.getLogger("bot")
 
-    session = aiohttp.ClientSession(
-        connector=aiohttp.TCPConnector(ssl=False)
-    )
+session: aiohttp.ClientSession = None  # задаётся в main()
+
 # ---------- Кнопки ----------
 
 MENU_BUTTONS = [
     [
-        ("?? Меню", "menu"),
-        ("?? Подключить канал", "connect_channel"),
+        ("📋 Меню", "menu"),
+        ("🔗 Подключить канал", "connect_channel"),
     ],
     [
-        ("?? Поддержка", "support"),
+        ("🆘 Поддержка", "support"),
     ],
 ]
 
@@ -112,7 +111,7 @@ async def answer_callback(callback_id: str, text: str):
 # ---------- Тексты ----------
 
 GREETING = (
-    "Привет! Я — бот твоего канала ??\n\n"
+    "Привет! Я — бот твоего канала 🤖\n\n"
     "Умею:\n"
     "• модерировать канал и бороться со спамом;\n"
     "• принимать заявки на барахолку;\n"
@@ -122,7 +121,7 @@ GREETING = (
 
 CONNECT_HINT = (
     "Подключение канала:\n"
-    "1. Открой канал > «Администраторы» > «Добавить участника».\n"
+    "1. Открой канал → «Администраторы» → «Добавить участника».\n"
     "2. Найди меня по имени и добавь.\n"
     "3. Назначь администратором — это нужно, чтобы удалять спам и читать посты.\n"
     "После этого напиши мне «Подключил» — проверю права и отчитаюсь."
@@ -162,7 +161,7 @@ async def handle_text(message: dict):
     elif normalized.startswith("подключ"):
         await send_text(chat_id, CONNECT_HINT)
     else:
-        await send_text(chat_id, "Не понял ?? Нажми «?? Меню» или напиши /start.")
+        await send_text(chat_id, "Не понял 🤔 Нажми «📋 Меню» или напиши /start.")
 
 
 async def handle_callback(update: dict):
@@ -217,7 +216,11 @@ async def main():
     if not TOKEN:
         log.error("MAX_BOT_TOKEN не задан!")
         return
-    session = aiohttp.ClientSession()
+    # В минимальном образе нет пакета ca-certificates, поэтому проверку
+    # сертификата отключаем. Шифрование соединения при этом остаётся.
+    session = aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(ssl=False)
+    )
 
     # Проверяем токен с терпением: если MAX просит подождать (429),
     # пробуем снова, а не падаем и не провоцируем новый шквал запросов.
