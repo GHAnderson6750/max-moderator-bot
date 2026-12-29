@@ -11,8 +11,8 @@ import aiohttp
 
 # ---------- Конфигурация ----------
 
-TOKEN = os.getenv("MAX_BOT_TOKEN", "")
-API_URL = "https://botapi.max.ru"
+TOKEN = os.getenv("MAX_BOT_TOKEN", "").strip()
+API_URL = "https://platform-api2.max.ru"  # актуальный домен Bot API
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 MARKER_FILE = Path(DATA_DIR) / "marker.txt"
 
@@ -52,15 +52,17 @@ def keyboard_attachment(rows):
 # ---------- API ----------
 
 async def api(method: str, params: dict | None = None, payload: dict | None = None):
-    """Единая точка запросов к Bot API. Умеет читать 429 и не-JSON ответы."""
-    params = dict(params or {})
-    params["access_token"] = TOKEN
+    """Единая точка запросов к Bot API.
+
+    Токен — в заголовке Authorization (без Bearer), не в query-параметре.
+    """
+    headers = {"Authorization": TOKEN}
     url = f"{API_URL}/{method}"
     try:
         if payload is None:
-            resp = await session.get(url, params=params)
+            resp = await session.get(url, params=params or {}, headers=headers)
         else:
-            resp = await session.post(url, params=params, json=payload)
+            resp = await session.post(url, params=params or {}, json=payload, headers=headers)
     except Exception as exc:
         log.error("Сеть при вызове %s: %s: %s", method, type(exc).__name__, exc)
         return None
@@ -75,7 +77,7 @@ async def api(method: str, params: dict | None = None, payload: dict | None = No
 
     if resp.status >= 300:
         try:
-            body = (await resp.text())[:200]
+            body = (await resp.text())[:300]
         except Exception:
             body = ""
         log.error("API %s -> HTTP %s: %s", method, resp.status, body)
@@ -216,12 +218,28 @@ async def main():
         return
     session = aiohttp.ClientSession()
 
-    me = await api("me")
+    # Проверяем токен с терпением: если MAX просит подождать (429),
+    # пробуем снова, а не падаем и не провоцируем новый шквал запросов.
+    me = None
+    for attempt in range(5):
+        me = await api("me")
+        if isinstance(me, dict) and "__rate_limited__" in me:
+            wait = max(60, me["__rate_limited__"])
+            log.warning("MAX просит паузу %s сек, попытка %s/5", wait, attempt + 1)
+            await asyncio.sleep(wait)
+            continue
+        if me and me.get("name"):
+            break
+        if me is None:
+            await asyncio.sleep(15)
+            continue
+        break
+
     if me and me.get("name"):
         log.info("Бот запущен: %s", me.get("name"))
     elif me:
-        log.error("Ответ /me неожиданный: %s", json.dumps(me, ensure_ascii=False)[:300])
-        log.error("Похоже, токен неверный. Бот остановлен.")
+        log.error("Ответ /me: %s", json.dumps(me, ensure_ascii=False)[:300])
+        log.error("Токен неверный или отозван. Бот остановлен.")
         await session.close()
         return
 
