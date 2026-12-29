@@ -1,110 +1,206 @@
+# -*- coding: utf-8 -*-
+"""Каркас MAX-бота: приветствие, меню, подключение канала, поддержка."""
+
 import asyncio
+import json
+import logging
 import os
+from pathlib import Path
+
 import aiohttp
 
-API = "https://platform-api.max.ru"
-TOKEN = os.environ["MAX_BOT_TOKEN"]
-MARKER = 0
+# ---------- Конфигурация ----------
+
+TOKEN = os.getenv("MAX_BOT_TOKEN", "")
+API_URL = "https://botapi.max.ru"
+DATA_DIR = os.getenv("DATA_DIR", "/app/data")
+MARKER_FILE = Path(DATA_DIR) / "marker.txt"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s: %(message)s",
+)
+log = logging.getLogger("bot")
+
+session: aiohttp.ClientSession = None  # задаётся в main()
+
+# ---------- Кнопки ----------
+
+MENU_BUTTONS = [
+    [
+        ("📋 Меню", "menu"),
+        ("🔗 Подключить канал", "connect_channel"),
+    ],
+    [
+        ("🆘 Поддержка", "support"),
+    ],
+]
 
 
-def kb_menu():
-    return [{
+def keyboard_attachment(rows):
+    return {
         "type": "inline_keyboard",
-        "payload": {"buttons": [
-            [{"type": "callback", "text": "рџ“‹ РњРµРЅСЋ", "payload": "menu"}],
-            [{"type": "callback", "text": "рџ”— РџРѕРґРєР»СЋС‡РёС‚СЊ РєР°РЅР°Р»", "payload": "connect"}],
-            [{"type": "link", "text": "рџ† РџРѕРґРґРµСЂР¶РєР°", "url": "https://t.me/РІР°С€Р°_РїРѕРґРґРµСЂР¶РєР°"}],
-        ]},
-    }]
+        "payload": {
+            "buttons": [
+                [{"type": "callback", "text": text, "payload": payload} for text, payload in row]
+                for row in rows
+            ]
+        },
+    }
 
 
-def kb_connected():
-    return [{
-        "type": "inline_keyboard",
-        "payload": {"buttons": [
-            [{"type": "callback", "text": "вљ™пёЏ РќР°СЃС‚СЂРѕР№РєРё", "payload": "settings"}],
-        ]},
-    }]
+# ---------- API ----------
+
+async def api(method: str, params: dict | None = None, payload: dict | None = None):
+    """Единая точка запросов к Bot API: любая ошибка MAX попадёт в логи."""
+    params = dict(params or {})
+    params["access_token"] = TOKEN
+    url = f"{API_URL}/{method}"
+    try:
+        if payload is None:
+            resp = await session.get(url, params=params)
+        else:
+            resp = await session.post(url, params=params, json=payload)
+        data = await resp.json()
+    except Exception as exc:
+        log.error("Сеть при вызове %s: %r", method, exc)
+        return None
+
+    if not data.get("success", True):
+        log.error("API %s -> %s", method, json.dumps(data, ensure_ascii=False))
+    return data
 
 
-async def api(session, method, payload=None, params=None):
-    async with session.request("POST" if payload else "GET", f"{API}{method}",
-                               params=params, json=payload,
-                               headers={"Authorization": TOKEN,
-                                        "Content-Type": "application/json"}) as r:
-        data = await r.json()
-        if r.status == 429:
-            await asyncio.sleep(1)
-            return await api(session, method, payload, params)
-        return data
+async def send_text(chat_id: int, text: str, buttons=None):
+    payload = {"text": text}
+    if buttons:
+        payload["attachments"] = [keyboard_attachment(buttons)]
+    data = await api("messages", params={"chat_id": chat_id}, payload=payload)
+    if data is None or not data.get("success", True):
+        log.error("Не удалось отправить сообщение в чат %s", chat_id)
+    return data
 
 
-async def send(session, chat_id, text, keyboard=None):
-    body = {"text": text[:4000]}
-    if keyboard:
-        body["attachments"] = keyboard
-    return await api(session, "/messages", body, {"chat_id": chat_id})
+async def answer_callback(callback_id: str, text: str):
+    await api("answers", params={"callback_id": callback_id}, payload={"text": text})
 
 
-async def answer_callback(session, callback_id):
-    await api(session, "/answers", {"callback_id": callback_id})
+# ---------- Тексты ----------
+
+GREETING = (
+    "Привет! Я — бот твоего канала 🤖\n\n"
+    "Умею:\n"
+    "• модерировать канал и бороться со спамом;\n"
+    "• принимать заявки на барахолку;\n"
+    "• считать просмотры рекламных постов (ИНН + erid).\n\n"
+    "Выбирай действие:"
+)
+
+CONNECT_HINT = (
+    "Подключение канала:\n"
+    "1. Открой канал → «Администраторы» → «Добавить участника».\n"
+    "2. Найди меня по имени и добавь.\n"
+    "3. Назначь администратором — это нужно, чтобы удалять спам и читать посты.\n"
+    "После этого напиши мне «Подключил» — проверю права и отчитаюсь."
+)
+
+SUPPORT_TEXT = "Поддержка: напишите админу в личные сообщения — отвечу как увижу."
+
+# ---------- Логика ----------
 
 
-WELCOME = ("Р‘Р°СЂР°С…РѕР»РєР° РњРѕРґРµСЂР°С‚РѕСЂ MAX\n\n"
-           "РќР°СЃС‚СЂРѕР№РєРё РјРѕРґРµСЂР°С†РёРё, СЃС‚Р°С‚РёСЃС‚РёРєР° Рё Р»РѕРіРё вЂ” РІ СЌС‚РѕРј Р±РѕС‚Рµ.\n"
-           "Р§С‚РѕР±С‹ РїРѕРґРєР»СЋС‡РёС‚СЊ РєР°РЅР°Р», РґРѕР±Р°РІСЊС‚Рµ Р±РѕС‚Р° Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂРѕРј "
-           "Рё РЅР°Р¶РјРёС‚Рµ В«РџРѕРґРєР»СЋС‡РёС‚СЊ РєР°РЅР°Р»В» РЅРёР¶Рµ.\n\n"
-           "РџРѕС‡С‚Р° РїРѕРґРґРµСЂР¶РєРё: major.maksimov@mail.ru")
+def load_marker() -> int:
+    try:
+        return int(MARKER_FILE.read_text())
+    except Exception:
+        return 0
 
 
-async def handle(session, update):
-    utype = update.get("update_type")
-    if utype == "message_created":
-        msg = update["message"]
-        chat_id = msg["recipient"]["chat_id"]
-        text = (msg.get("body") or {}).get("text", "")
-        if text.strip().lower() in ("/start", "start", "старт"):
-            await send(session, chat_id, WELCOME, kb_menu())
-    elif utype == "message_callback":
-        cb = update["callback"]
-        chat_id = cb["message"]["recipient"]["chat_id"]
-        payload = cb.get("payload", "")
-        await answer_callback(session, cb["callback_id"])
-        if payload == "menu":
-            await send(session, chat_id, WELCOME, kb_menu())
-        elif payload == "connect":
-            data = await api(session, "/chats", params={"types": "channel"})
-            channels = data.get("chats", [])
-            if channels:
-                names = ", ".join(c.get("title", "?") for c in channels)
-                await send(session, chat_id,
-                           f"Р“РѕС‚РѕРІРѕ, РєР°РЅР°Р» РїРѕРґРєР»СЋС‡РµРЅ: {names}", kb_connected())
-            else:
-                await send(session, chat_id,
-                           "РЇ РЅРµ РІРёР¶Сѓ РЅРё РѕРґРЅРѕРіРѕ РєР°РЅР°Р»Р°, РіРґРµ СЏ Р°РґРјРёРЅ.\n"
-                           "Р”РѕР±Р°РІСЊС‚Рµ РјРµРЅСЏ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂРѕРј РєР°РЅР°Р»Р° "
-                           "Рё РЅР°Р¶РјРёС‚Рµ РєРЅРѕРїРєСѓ РµС‰С‘ СЂР°Р·.")
-        elif payload == "settings":
-            await send(session, chat_id, "Р Р°Р·РґРµР» РЅР°СЃС‚СЂРѕРµРє (РІ СЂР°Р·СЂР°Р±РѕС‚РєРµ)")
+def save_marker(value: int) -> None:
+    try:
+        MARKER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        MARKER_FILE.write_text(str(value))
+    except Exception:
+        pass
+
+
+async def handle_text(message: dict):
+    chat_id = message["recipient"]["chat_id"]
+    sender_id = message["sender"]["user_id"]
+    text = (message.get("body") or {}).get("text") or ""
+    log.info("Сообщение от user_id=%s в чат=%s: %r", sender_id, chat_id, text)
+
+    normalized = text.strip().lower()
+    if normalized in ("/start", "start", "старт"):
+        await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
+    elif normalized in ("меню", "menu", "/menu"):
+        await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
+    elif normalized.startswith("подключ"):
+        await send_text(chat_id, CONNECT_HINT)
+    else:
+        await send_text(chat_id, "Не понял 🤔 Нажми «📋 Меню» или напиши /start.")
+
+
+async def handle_callback(update: dict):
+    message = update["message"]
+    callback = message["callback"]
+    chat_id = message["recipient"]["chat_id"]
+    payload = callback.get("payload", "")
+    log.info("Нажата кнопка: %r (chat_id=%s)", payload, chat_id)
+    if payload == "menu":
+        await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
+    elif payload == "connect_channel":
+        await send_text(chat_id, CONNECT_HINT)
+    elif payload == "support":
+        await send_text(chat_id, SUPPORT_TEXT)
+    else:
+        await answer_callback(callback["callback_id"], "Неизвестная кнопка")
+
+
+async def poll():
+    marker = load_marker()
+    log.info("Long polling начат, marker=%s", marker)
+    while True:
+        params = {"timeout": 30}
+        if marker:
+            params["marker"] = marker
+        data = await api("updates", params=params)
+        if not data:
+            await asyncio.sleep(3)
+            continue
+        for update in data.get("updates", []):
+            try:
+                if update.get("update_type") == "message_created":
+                    await handle_text(update["message"])
+                elif update.get("update_type") == "message_callback":
+                    await handle_callback(update)
+            except Exception:
+                log.exception("Ошибка обработки апдейта: %s", update)
+        marker = data.get("marker")
+        if marker is not None:
+            save_marker(marker)
 
 
 async def main():
-    global MARKER
-    async with aiohttp.ClientSession() as session:
-        me = await api(session, "/me")
-        print(f"Р‘РѕС‚ Р·Р°РїСѓС‰РµРЅ: {me.get('name', '?')} | user_id: {me.get('user_id')}")
-        while True:
-            try:
-                data = await api(session, "/updates",
-                                 params={"marker": MARKER, "time_offset": 30,
-                                         "update_types": "message_created,message_callback"})
-            except (asyncio.TimeoutError, aiohttp.ClientError):
-                continue
-            MARKER = data.get("marker", MARKER)
-            for upd in data.get("updates", []):
-                try:
-                    await handle(session, upd)
-                except Exception as e:
-                    print("РћС€РёР±РєР° РѕР±СЂР°Р±РѕС‚РєРё:", e)
+    global session
+    if not TOKEN:
+        log.error("MAX_BOT_TOKEN не задан!")
+        return
+    session = aiohttp.ClientSession()
 
-asyncio.run(main())
+    me = await api("me")
+    if me and me.get("success", True):
+        log.info("Бот запущен: %s (@%s)", me.get("name"), me.get("username"))
+    else:
+        log.error("getMe не прошёл — токен неверный или нет прав. Останов.")
+        await session.close()
+        return
+
+    try:
+        await poll()
+    finally:
+        await session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
