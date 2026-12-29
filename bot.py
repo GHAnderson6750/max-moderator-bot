@@ -22,8 +22,9 @@ logging.basicConfig(
 )
 log = logging.getLogger("bot")
 
-session: aiohttp.ClientSession = None  # задаётся в main()
-
+    session = aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(ssl=False)
+    )
 # ---------- Кнопки ----------
 
 MENU_BUTTONS = [
