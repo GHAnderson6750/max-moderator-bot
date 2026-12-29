@@ -105,6 +105,8 @@ async def send_text(chat_id: int, text: str, buttons=None):
 
 
 async def answer_callback(callback_id: str, text: str):
+    if not callback_id:
+        return
     await api("answers", params={"callback_id": callback_id}, payload={"text": text})
 
 
@@ -148,15 +150,15 @@ def save_marker(value: int) -> None:
 
 
 async def handle_text(message: dict):
-    chat_id = message["recipient"]["chat_id"]
-    sender_id = message["sender"]["user_id"]
-    text = (message.get("body") or {}).get("text") or ""
-    log.info("Сообщение от user_id=%s в чат=%s", sender_id, chat_id)
+    recipient = message.get("recipient") or {}
+    chat_id = recipient.get("chat_id")
+    text = ((message.get("body") or {}).get("text") or "").strip()
+    log.info("Сообщение в чат=%s: %r", chat_id, text[:60])
+    if chat_id is None:
+        return
 
-    normalized = text.strip().lower()
-    if normalized in ("/start", "start", "старт"):
-        await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
-    elif normalized in ("меню", "menu", "/menu"):
+    normalized = text.lower()
+    if normalized in ("/start", "start", "старт", "/menu", "меню", "menu"):
         await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
     elif normalized.startswith("подключ"):
         await send_text(chat_id, CONNECT_HINT)
@@ -165,11 +167,26 @@ async def handle_text(message: dict):
 
 
 async def handle_callback(update: dict):
-    message = update["message"]
-    callback = message["callback"]
-    chat_id = message["recipient"]["chat_id"]
-    payload = callback.get("payload", "")
-    log.info("Нажата кнопка: %r (chat_id=%s)", payload, chat_id)
+    # В MAX объект callback — брат объекта message на верхнем уровне апдейта,
+    # а не вложен в message. chat_id берём из callback.message, с запасным вариантом.
+    cb = update.get("callback") or {}
+    payload = cb.get("payload", "")
+    callback_id = cb.get("callback_id", "")
+
+    chat_id = None
+    msg = cb.get("message") or update.get("message") or {}
+    recipient = msg.get("recipient") or {}
+    chat_id = recipient.get("chat_id")
+
+    user = (cb.get("user") or {}).get("user_id")
+    log.info("Нажата кнопка: %r (chat_id=%s, user_id=%s)", payload, chat_id, user)
+
+    await answer_callback(callback_id, "Принято")
+
+    if chat_id is None:
+        log.warning("В апдейте нет chat_id: %s", json.dumps(update, ensure_ascii=False)[:400])
+        return
+
     if payload == "menu":
         await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
     elif payload == "connect_channel":
@@ -177,7 +194,7 @@ async def handle_callback(update: dict):
     elif payload == "support":
         await send_text(chat_id, SUPPORT_TEXT)
     else:
-        await answer_callback(callback["callback_id"], "Неизвестная кнопка")
+        await send_text(chat_id, "Неизвестная кнопка 🤔")
 
 
 async def poll():
@@ -199,12 +216,16 @@ async def poll():
 
         for update in data.get("updates", []):
             try:
-                if update.get("update_type") == "message_created":
+                utype = update.get("update_type")
+                if utype == "message_created":
                     await handle_text(update["message"])
-                elif update.get("update_type") == "message_callback":
+                elif utype == "message_callback":
                     await handle_callback(update)
+                else:
+                    log.info("Апдейт типа %s — пропущен", utype)
             except Exception:
-                log.exception("Ошибка обработки апдейта")
+                log.exception("Ошибка обработки апдейта: %s",
+                              json.dumps(update, ensure_ascii=False)[:400])
 
         marker = data.get("marker")
         if marker is not None:
