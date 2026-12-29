@@ -28,11 +28,11 @@ session: aiohttp.ClientSession = None  # задаётся в main()
 
 MENU_BUTTONS = [
     [
-        ("📋 Меню", "menu"),
-        ("🔗 Подключить канал", "connect_channel"),
+        ("?? Меню", "menu"),
+        ("?? Подключить канал", "connect_channel"),
     ],
     [
-        ("🆘 Поддержка", "support"),
+        ("?? Поддержка", "support"),
     ],
 ]
 
@@ -52,7 +52,7 @@ def keyboard_attachment(rows):
 # ---------- API ----------
 
 async def api(method: str, params: dict | None = None, payload: dict | None = None):
-    """Единая точка запросов к Bot API: любая ошибка MAX попадёт в логи."""
+    """Единая точка запросов к Bot API. Умеет читать 429 и не-JSON ответы."""
     params = dict(params or {})
     params["access_token"] = TOKEN
     url = f"{API_URL}/{method}"
@@ -61,13 +61,34 @@ async def api(method: str, params: dict | None = None, payload: dict | None = No
             resp = await session.get(url, params=params)
         else:
             resp = await session.post(url, params=params, json=payload)
-        data = await resp.json()
     except Exception as exc:
-        log.error("Сеть при вызове %s: %r", method, exc)
+        log.error("Сеть при вызове %s: %s: %s", method, type(exc).__name__, exc)
+        return None
+
+    if resp.status == 429:
+        try:
+            wait = int(resp.headers.get("Retry-After") or 60)
+        except ValueError:
+            wait = 60
+        log.warning("HTTP 429 от MAX (лимит запросов) — пауза %s сек", wait)
+        return {"__rate_limited__": wait}
+
+    if resp.status >= 300:
+        try:
+            body = (await resp.text())[:200]
+        except Exception:
+            body = ""
+        log.error("API %s -> HTTP %s: %s", method, resp.status, body)
+        return None
+
+    try:
+        data = await resp.json(content_type=None)
+    except Exception:
+        log.error("API %s: ответ не разобрать как JSON", method)
         return None
 
     if not data.get("success", True):
-        log.error("API %s -> %s", method, json.dumps(data, ensure_ascii=False))
+        log.error("API %s -> %s", method, json.dumps(data, ensure_ascii=False)[:300])
     return data
 
 
@@ -88,7 +109,7 @@ async def answer_callback(callback_id: str, text: str):
 # ---------- Тексты ----------
 
 GREETING = (
-    "Привет! Я — бот твоего канала 🤖\n\n"
+    "Привет! Я — бот твоего канала ??\n\n"
     "Умею:\n"
     "• модерировать канал и бороться со спамом;\n"
     "• принимать заявки на барахолку;\n"
@@ -98,7 +119,7 @@ GREETING = (
 
 CONNECT_HINT = (
     "Подключение канала:\n"
-    "1. Открой канал → «Администраторы» → «Добавить участника».\n"
+    "1. Открой канал > «Администраторы» > «Добавить участника».\n"
     "2. Найди меня по имени и добавь.\n"
     "3. Назначь администратором — это нужно, чтобы удалять спам и читать посты.\n"
     "После этого напиши мне «Подключил» — проверю права и отчитаюсь."
@@ -128,7 +149,7 @@ async def handle_text(message: dict):
     chat_id = message["recipient"]["chat_id"]
     sender_id = message["sender"]["user_id"]
     text = (message.get("body") or {}).get("text") or ""
-    log.info("Сообщение от user_id=%s в чат=%s: %r", sender_id, chat_id, text)
+    log.info("Сообщение от user_id=%s в чат=%s", sender_id, chat_id)
 
     normalized = text.strip().lower()
     if normalized in ("/start", "start", "старт"):
@@ -138,7 +159,7 @@ async def handle_text(message: dict):
     elif normalized.startswith("подключ"):
         await send_text(chat_id, CONNECT_HINT)
     else:
-        await send_text(chat_id, "Не понял 🤔 Нажми «📋 Меню» или напиши /start.")
+        await send_text(chat_id, "Не понял ?? Нажми «?? Меню» или напиши /start.")
 
 
 async def handle_callback(update: dict):
@@ -165,9 +186,15 @@ async def poll():
         if marker:
             params["marker"] = marker
         data = await api("updates", params=params)
-        if not data:
-            await asyncio.sleep(3)
+
+        if isinstance(data, dict) and "__rate_limited__" in data:
+            await asyncio.sleep(max(60, data["__rate_limited__"]))
             continue
+
+        if not data:
+            await asyncio.sleep(10)
+            continue
+
         for update in data.get("updates", []):
             try:
                 if update.get("update_type") == "message_created":
@@ -175,7 +202,8 @@ async def poll():
                 elif update.get("update_type") == "message_callback":
                     await handle_callback(update)
             except Exception:
-                log.exception("Ошибка обработки апдейта: %s", update)
+                log.exception("Ошибка обработки апдейта")
+
         marker = data.get("marker")
         if marker is not None:
             save_marker(marker)
@@ -189,10 +217,11 @@ async def main():
     session = aiohttp.ClientSession()
 
     me = await api("me")
-    if me and me.get("success", True):
-        log.info("Бот запущен: %s (@%s)", me.get("name"), me.get("username"))
-    else:
-        log.error("getMe не прошёл — токен неверный или нет прав. Останов.")
+    if me and me.get("name"):
+        log.info("Бот запущен: %s", me.get("name"))
+    elif me:
+        log.error("Ответ /me неожиданный: %s", json.dumps(me, ensure_ascii=False)[:300])
+        log.error("Похоже, токен неверный. Бот остановлен.")
         await session.close()
         return
 
