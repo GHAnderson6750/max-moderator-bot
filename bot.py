@@ -63,7 +63,7 @@ async def handle(session, update):
         msg = update["message"]
         chat_id = msg["recipient"]["chat_id"]
         text = (msg.get("body") or {}).get("text", "")
-        if text.startswith("/start"):
+        if text.strip().lower() in ("/start", "start", "старт"):
             await send(session, chat_id, WELCOME, kb_menu())
     elif utype == "message_callback":
         cb = update["callback"]
