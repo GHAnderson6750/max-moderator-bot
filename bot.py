@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Каркас MAX-бота: приветствие, меню, подключение канала, поддержка."""
+"""Бот «Барахолка Томск и область - репостер» для MAX.
+
+Скелет: приветствие, кнопка «Открыть» (мини-приложение), меню,
+подключение канала, поддержка. Секции модерации — заглушки,
+наполняем по мере разработки.
+"""
 
 import asyncio
 import json
@@ -8,13 +13,18 @@ import os
 from pathlib import Path
 
 import aiohttp
+from aiohttp import web
 
-# ---------- Конфигурация ----------
+# ============================================================
+# 1. КОНФИГУРАЦИЯ
+# ============================================================
 
 TOKEN = os.getenv("MAX_BOT_TOKEN", "").strip()
 API_URL = "https://platform-api2.max.ru"  # актуальный домен Bot API
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
+PORT = int(os.getenv("PORT", "3000"))
 MARKER_FILE = Path(DATA_DIR) / "marker.txt"
+STATIC_DIR = Path(__file__).parent / "static"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,15 +34,31 @@ log = logging.getLogger("bot")
 
 session: aiohttp.ClientSession = None  # задаётся в main()
 
-# ---------- Кнопки ----------
+# ============================================================
+# 2. КЛАВИАТУРЫ (кнопки меню)
+# ============================================================
+# Формат кнопки: ("текст", {"type": "callback", "payload": "..."})
+#                ("текст", {"type": "link", "url": "..."})
+#                ("текст", {"type": "open_app"})
+# Кнопка open_app открывает мини-приложение бота. Само мини-приложение
+# (его HTTPS-ссылка) подключается НЕ в коде, а на платформе партнёров
+# business.max.ru -> «Чат-боты» — одно приложение на бота.
+
+
+def kb(text, payload):
+    return (text, {"type": "callback", "payload": payload})
+
+
+OPEN_APP = ("Открыть", {"type": "open_app"})
 
 MENU_BUTTONS = [
+    [OPEN_APP],                        # запуск мини-приложения
     [
-        ("?? Меню", "menu"),
-        ("?? Подключить канал", "connect_channel"),
+        kb("📋 Меню", "menu"),
+        kb("🔗 Подключить канал", "connect_channel"),
     ],
     [
-        ("?? Поддержка", "support"),
+        kb("💬 Поддержка", "support"),
     ],
 ]
 
@@ -42,25 +68,34 @@ def keyboard_attachment(rows):
         "type": "inline_keyboard",
         "payload": {
             "buttons": [
-                [{"type": "callback", "text": text, "payload": payload} for text, payload in row]
+                [
+                    {"text": text, **spec} if isinstance(spec, dict)
+                    else {"type": "callback", "text": text, "payload": spec}
+                    for text, spec in row
+                ]
                 for row in rows
             ]
         },
     }
 
+# ============================================================
+# 3. API-СЛОЙ
+# ============================================================
 
-# ---------- API ----------
 
-async def api(method: str, params: dict | None = None, payload: dict | None = None):
-    """Единая точка запросов к Bot API.
+async def api(method: str, params: dict | None = None,
+              payload: dict | None = None, method_verb: str = "GET"):
+    """Единая точка запросов к Bot API (GET / POST / DELETE, обработка 429).
 
     Токен — в заголовке Authorization (без Bearer), не в query-параметре.
     """
     headers = {"Authorization": TOKEN}
     url = f"{API_URL}/{method}"
     try:
-        if payload is None:
+        if payload is None and method_verb == "GET":
             resp = await session.get(url, params=params or {}, headers=headers)
+        elif payload is None:
+            resp = await session.delete(url, params=params or {}, headers=headers)
         else:
             resp = await session.post(url, params=params or {}, json=payload, headers=headers)
     except Exception as exc:
@@ -109,16 +144,73 @@ async def answer_callback(callback_id: str, text: str):
         return
     await api("answers", params={"callback_id": callback_id}, payload={"text": text})
 
+# ============================================================
+# 4. МОДЕРАЦИЯ [ЗАГЛУШКА] — наполняем следующим шагом
+# ============================================================
 
-# ---------- Тексты ----------
+DEFAULT_RULES = {
+    "stopwords": [],       # стоп-слова, строчными
+    "block_links": True,   # удалять сообщения со ссылками
+    "block_caps": False,   # удалять КАПС
+    "warn_limit": 3,       # предупреждений до кика
+    "flood_msgs": 5,       # антифлуд: N сообщений
+    "flood_window": 10,    # за M секунд
+}
+
+
+def load_rules(chat_id: int) -> dict:
+    """[ЗАГЛУШКА] Правила чата. Пока — значения по умолчанию."""
+    return dict(DEFAULT_RULES)
+
+
+def save_rule(chat_id: int, **kwargs):
+    """[ЗАГЛУШКА] Обновление одного правила с записью на диск."""
+    pass
+
+
+def check_message(text: str, chat_id: int, user_id: int) -> str | None:
+    """[ЗАГЛУШКА] Причина нарушения ('ссылка', 'стоп-слово', 'капс',
+    'флуд', 'повтор') или None."""
+    return None
+
+
+def bump_warning(chat_id: int, user_id: int) -> int:
+    """[ЗАГЛУШКА] +1 к счётчику нарушений, возвращает новое значение."""
+    return 0
+
+
+async def delete_message(chat_id: int, mid: str):
+    """[ЗАГЛУШКА] Удаление сообщения (лимит MAX: 2 удаления/сек на чат)."""
+    pass
+
+
+async def kick_member(chat_id: int, user_id: int, block: bool = False):
+    """[ЗАГЛУШКА] Исключение участника (block=true — бан в чатах по ссылке)."""
+    pass
+
+
+async def is_admin(chat_id: int, user_id: int) -> bool:
+    """[ЗАГЛУШКА] Проверка админства с кэшем."""
+    return False
+
+
+async def moderate(message: dict) -> bool:
+    """[ЗАГЛУШКА] Реакция на нарушение. True — сообщение обработано."""
+    return False
+
+# ============================================================
+# 5. ТЕКСТЫ И МЕНЮ
+# ============================================================
 
 GREETING = (
-    "Привет! Я — бот твоего канала ??\n\n"
+    "Привет! Я — бот канала «Барахолка Томск и область» 📦\n\n"
     "Умею:\n"
     "• модерировать канал и бороться со спамом;\n"
     "• принимать заявки на барахолку;\n"
     "• считать просмотры рекламных постов (ИНН + erid).\n\n"
-    "Выбирай действие:"
+    "Нажми «Открыть», чтобы зайти в панель бота — посты, модерация "
+    "и статистика живут в мини-приложении.\n\n"
+    "Или выбирай действие:"
 )
 
 CONNECT_HINT = (
@@ -131,39 +223,47 @@ CONNECT_HINT = (
 
 SUPPORT_TEXT = "Поддержка: напишите админу в личные сообщения — отвечу как увижу."
 
-# ---------- Логика ----------
-
-
-def load_marker() -> int:
-    try:
-        return int(MARKER_FILE.read_text())
-    except Exception:
-        return 0
-
-
-def save_marker(value: int) -> None:
-    try:
-        MARKER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        MARKER_FILE.write_text(str(value))
-    except Exception:
-        pass
+# ============================================================
+# 6. ОБРАБОТЧИКИ
+# ============================================================
 
 
 async def handle_text(message: dict):
     recipient = message.get("recipient") or {}
     chat_id = recipient.get("chat_id")
+    chat_type = (recipient.get("chat_type") or "").lower()
     text = ((message.get("body") or {}).get("text") or "").strip()
-    log.info("Сообщение в чат=%s: %r", chat_id, text[:60])
+    log.info("Сообщение в чат=%s (тип=%s): %r", chat_id, chat_type, text[:60])
     if chat_id is None:
         return
 
     normalized = text.lower()
+
+    if chat_type in ("group", "channel"):
+        # В группах молчим: команды модерации добавим, когда наполним секцию 4.
+        return
+
     if normalized in ("/start", "start", "старт", "/menu", "меню", "menu"):
         await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
+    elif normalized in ("подключил", "подключил канал", "готово", "проверь"):
+        # Пробуем прочитать чат: если бот добавлен — ответ придёт.
+        # TODO: сверить поле админства с реальным ответом API по логам.
+        chat_info = await api(f"chats/{chat_id}")
+        if chat_info and chat_info.get("success", True):
+            chat = chat_info.get("chat") or {}
+            is_admin = bool(chat.get("is_admin"))
+            if is_admin:
+                await send_text(chat_id, "Права на месте ✅ Спам удалю, посты прочту.")
+            else:
+                await send_text(chat_id, "Я в канале, но без прав администратора. "
+                                         "Назначь меня админом и напиши «Проверь» ещё раз.")
+        else:
+            await send_text(chat_id, "Пока не вижу канал: я не добавлен или ошибка API. "
+                                     "Проверь шаги и попробуй ещё раз.")
     elif normalized.startswith("подключ"):
         await send_text(chat_id, CONNECT_HINT)
     else:
-        await send_text(chat_id, "Не понял ?? Нажми «?? Меню» или напиши /start.")
+        await send_text(chat_id, "Не понял 🤔 Нажми «📋 Меню» или напиши /start.")
 
 
 async def handle_callback(update: dict):
@@ -173,7 +273,6 @@ async def handle_callback(update: dict):
     payload = cb.get("payload", "")
     callback_id = cb.get("callback_id", "")
 
-    chat_id = None
     msg = cb.get("message") or update.get("message") or {}
     recipient = msg.get("recipient") or {}
     chat_id = recipient.get("chat_id")
@@ -194,7 +293,51 @@ async def handle_callback(update: dict):
     elif payload == "support":
         await send_text(chat_id, SUPPORT_TEXT)
     else:
-        await send_text(chat_id, "Неизвестная кнопка ??")
+        await send_text(chat_id, "Неизвестная кнопка 🤔")
+
+
+async def handle_join(update: dict):
+    """[ЗАГЛУШКА] Приветствие нового участника (message_chat_member_added)."""
+    log.info("Апдейт о новом участнике — обработчик появится позже")
+
+# ============================================================
+# 7. ВЕБ-СЕРВЕР ДЛЯ МИНИ-ПРИЛОЖЕНИЯ
+# ============================================================
+
+
+async def serve_index(request):
+    return web.FileResponse(STATIC_DIR / "index.html")
+
+
+async def start_web():
+    app = web.Application()
+    app.router.add_get("/", lambda r: web.HTTPFound("/app"))
+    app.router.add_get("/app", serve_index)
+    app.router.add_static("/app/", STATIC_DIR)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    log.info("Мини-приложение раздаётся на /app (порт %s)", PORT)
+
+# ============================================================
+# 8. ЦИКЛ ПОЛЛИНГА
+# ============================================================
+
+
+def load_marker() -> int:
+    try:
+        return int(MARKER_FILE.read_text())
+    except Exception:
+        return 0
+
+
+def save_marker(value: int) -> None:
+    try:
+        MARKER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        MARKER_FILE.write_text(str(value))
+    except Exception:
+        pass
 
 
 async def poll():
@@ -218,9 +361,13 @@ async def poll():
             try:
                 utype = update.get("update_type")
                 if utype == "message_created":
-                    await handle_text(update["message"])
+                    handled = await moderate(update["message"])
+                    if not handled:
+                        await handle_text(update["message"])
                 elif utype == "message_callback":
                     await handle_callback(update)
+                elif utype == "message_chat_member_added":
+                    await handle_join(update)
                 else:
                     log.info("Апдейт типа %s — пропущен", utype)
             except Exception:
@@ -231,6 +378,10 @@ async def poll():
         if marker is not None:
             save_marker(marker)
 
+# ============================================================
+# 9. ЗАПУСК
+# ============================================================
+
 
 async def main():
     global session
@@ -239,6 +390,7 @@ async def main():
         return
     # В минимальном образе нет пакета ca-certificates, поэтому проверку
     # сертификата отключаем. Шифрование соединения при этом остаётся.
+    # TODO: добавить ca-certificates в Dockerfile и убрать ssl=False.
     session = aiohttp.ClientSession(
         connector=aiohttp.TCPConnector(ssl=False)
     )
@@ -268,8 +420,9 @@ async def main():
         await session.close()
         return
 
+    await start_web()
     try:
-        await poll()
+        await poll()  # поллинг и веб-сервер живут в одном процессе
     finally:
         await session.close()
 
