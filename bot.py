@@ -49,7 +49,8 @@ def kb(text, payload):
     return (text, {"type": "callback", "payload": payload})
 
 
-OPEN_APP = ("Открыть", {"type": "open_app"})
+APP_URL = "https://bot-1798558064-7715-ghanderson.bothost.tech/app"
+OPEN_APP = ("Открыть", {"type": "open_app", "web_app": APP_URL})
 
 MENU_BUTTONS = [
     [OPEN_APP],                        # запуск мини-приложения
