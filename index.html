@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Барахолка Томск — панель бота</title>
+<style>
+  :root {
+    --bg: #10151d; --panel: #1a222e; --panel2: #212b3a;
+    --text: #e8edf4; --muted: #8b98ab; --accent: #3b82f6; --ok: #34d399; --bad: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    padding: 16px; max-width: 720px; margin: 0 auto;
+  }
+  .status {
+    border-radius: 12px; padding: 12px 14px; margin-bottom: 16px;
+    font-size: 14px; line-height: 1.4;
+  }
+  .status.ok  { background: #10331f; border: 1px solid #1f5c38; }
+  .status.bad { background: #3a1a1a; border: 1px solid #5c1f1f; }
+  .status b { display: block; margin-bottom: 4px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab {
+    flex: 1; text-align: center; padding: 10px 4px; border-radius: 10px;
+    background: var(--panel); color: var(--muted); cursor: pointer;
+    border: 1px solid transparent; font-size: 14px; user-select: none;
+  }
+  .tab.active { background: var(--panel2); color: var(--text); border-color: var(--accent); }
+  .page { display: none; }
+  .page.active { display: block; }
+  .card {
+    background: var(--panel); border-radius: 12px; padding: 16px;
+    margin-bottom: 12px; border: 1px solid #2a3546;
+  }
+  .card h2 { font-size: 16px; margin-bottom: 8px; }
+  .card p { font-size: 14px; color: var(--muted); line-height: 1.5; }
+  .soon {
+    display: inline-block; margin-top: 10px; padding: 6px 12px; border-radius: 8px;
+    background: var(--panel2); color: var(--muted); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+
+<div class="status bad" id="status">
+  <b id="status-title">Определяем окружение…</b>
+  <span id="status-text">Проверяем, открыто ли приложение внутри MAX.</span>
+</div>
+
+<div class="tabs" id="tabs">
+  <div class="tab active" data-page="posts">Посты</div>
+  <div class="tab" data-page="moderation">Модерация</div>
+  <div class="tab" data-page="stats">Статистика</div>
+</div>
+
+<div class="page active" id="page-posts">
+  <div class="card">
+    <h2>Посты</h2>
+    <p>Здесь будут: лента постов канала, отправка нового поста,
+       расчёт просмотров рекламных постов (ИНН + erid).</p>
+    <span class="soon">Появится после подключения к боту</span>
+  </div>
+</div>
+
+<div class="page" id="page-moderation">
+  <div class="card">
+    <h2>Модерация</h2>
+    <p>Здесь будут: стоп-слова, фильтр ссылок и капса, антифлуд,
+       лимит предупреждений, история нарушений участников.</p>
+    <span class="soon">Появится после подключения к боту</span>
+  </div>
+</div>
+
+<div class="page" id="page-stats">
+  <div class="card">
+    <h2>Статистика</h2>
+    <p>Здесь будут: просмотры и охваты постов, активность канала,
+       отчёты по рекламным размещениям.</p>
+    <span class="soon">Появится после подключения к боту</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var statusBox = document.getElementById("status");
+  var statusTitle = document.getElementById("status-title");
+  var statusText = document.getElementById("status-text");
+  var state = { inMax: false, userId: null, userName: null };
+
+  function setStatus(ok, title, text) {
+    statusBox.className = "status " + (ok ? "ok" : "bad");
+    statusTitle.textContent = title;
+    statusText.textContent = text;
+  }
+
+  // --- Обнаружение моста MAX -----------------------------------------
+  // TODO: сверить точные имена объектов с документацией dev.max.ru
+  // при первом запуске внутри MAX. Ищем известные варианты.
+  function findBridge() {
+    var candidates = ["MAXBridge", "MaxBridge", "maxBridge", "MAX"];
+    for (var i = 0; i < candidates.length; i++) {
+      if (window[candidates[i]]) return window[candidates[i]];
+    }
+    return null;
+  }
+
+  function tryBridge() {
+    var bridge = findBridge();
+    if (!bridge) return false;
+    // TODO: заменить на реальный метод моста из документации
+    if (typeof bridge.getMe === "function") {
+      try {
+        var me = bridge.getMe();
+        if (me && me.user_id) {
+          state.inMax = true;
+          state.userId = me.user_id;
+          state.userName = me.name || "";
+          return true;
+        }
+      } catch (e) { /* мост есть, метод ещё не ответили — повторим ниже */ }
+    }
+    return false;
+  }
+
+  function tryUrlParams() {
+    // Запасной путь: MAX может передавать данные через query или #hash
+    var params = new URLSearchParams(location.search);
+    var hash = location.hash.indexOf("?") !== -1
+      ? new URLSearchParams(location.hash.split("?")[1]) : null;
+    var uid = params.get("user_id") || (hash && hash.get("user_id"));
+    if (uid) {
+      state.inMax = true;
+      state.userId = uid;
+      state.userName = params.get("name") || (hash && hash.get("name")) || "";
+      return true;
+    }
+    return false;
+  }
+
+  function ready() {
+    var via = state.userName
+      ? "Вы вошли как " + state.userName + " (ID: " + state.userId + ")."
+      : "Мини-приложение активно внутри MAX (ID: " + state.userId + ").";
+    setStatus(true, "Всё работает", via);
+    document.dispatchEvent(new Event("max:ready")); // точка для будущих модулей
+  }
+
+  // Несколько попыток: мост может инициализироваться с задержкой.
+  var attempts = 0;
+  function detect() {
+    if (tryBridge() || tryUrlParams()) { ready(); return; }
+    attempts++;
+    if (attempts < 10) { setTimeout(detect, 500); return; }
+    setStatus(false,
+      "Открыто вне MAX",
+      "Это мини-приложение бота «Барахолка Томск и область». " +
+      "Откройте его кнопкой «Открыть» в чате с ботом в MAX.");
+  }
+  detect();
+
+  // --- Вкладки --------------------------------------------------------
+  document.getElementById("tabs").addEventListener("click", function (e) {
+    var tab = e.target.closest(".tab");
+    if (!tab) return;
+    document.querySelectorAll(".tab").forEach(function (t) {
+      t.classList.toggle("active", t === tab);
+    });
+    document.querySelectorAll(".page").forEach(function (p) {
+      p.classList.toggle("active", p.id === "page-" + tab.dataset.page);
+    });
+  });
+})();
+</script>
+</body>
+</html>
