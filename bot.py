@@ -246,6 +246,12 @@ SUPPORT_TEXT = "Поддержка: напишите админу в личны�
 # ============================================================
 
 
+def norm(text: str) -> str:
+    """Приводит команду к канону: без регистра, пробелов и знаков препинания."""
+    cleaned = text.strip().casefold()
+    return cleaned.strip(" !.,;:!?-—«»\"'()[]")
+
+
 async def handle_text(message: dict):
     recipient = message.get("recipient") or {}
     chat_id = recipient.get("chat_id")
@@ -255,13 +261,14 @@ async def handle_text(message: dict):
     if chat_id is None:
         return
 
-    normalized = text.lower()
+    normalized = norm(text)
 
     if chat_type in ("group", "channel"):
         # В группах молчим: команды модерации добавим, когда наполним секцию 4.
         return
 
-    if normalized in ("/start", "start", "старт", "/menu", "меню", "menu"):
+    if normalized in ("/start", "start", "старт", "/старт",
+                      "/menu", "меню", "menu"):
         await send_text(chat_id, GREETING, buttons=MENU_BUTTONS)
     elif normalized in ("подключил", "подключил канал", "готово", "проверь"):
         # Пробуем прочитать чат: если бот добавлен — ответ придёт.
