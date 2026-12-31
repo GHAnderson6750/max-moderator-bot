@@ -51,7 +51,7 @@ def kb(text, payload):
 
 APP_URL = "https://bot-1798558064-7715-ghanderson.bothost.tech/app"
 APP_NAME = "реальное_имя_приложения"   # <-- сюда то, что показал бизнес-кабинет
-OPEN_APP = ("Открыть", {"type": "open_app", "web_app": APP_NAME})
+OPEN_APP = ("Открыть", {"type": "link", "url": APP_URL})
 
 MENU_BUTTONS = [
     [OPEN_APP],                        # запуск мини-приложения
