@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Барахолка Томск — панель бота</title>
+<script src="https://st.max.ru/js/max-web-app.js"></script>
 <style>
   :root {
     --bg: #10151d; --panel: #1a222e; --panel2: #212b3a;
@@ -98,48 +99,28 @@
     statusText.textContent = text;
   }
 
-  // --- Обнаружение моста MAX -----------------------------------------
-  // TODO: сверить точные имена объектов с документацией dev.max.ru
-  // при первом запуске внутри MAX. Ищем известные варианты.
-  function findBridge() {
-    var candidates = ["MAXBridge", "MaxBridge", "maxBridge", "MAX"];
-    for (var i = 0; i < candidates.length; i++) {
-      if (window[candidates[i]]) return window[candidates[i]];
-    }
-    return null;
+  // --- Обнаружение окружения MAX -------------------------------------
+  // Мост MAX подключается выше тегом <script src=".../max-web-app.js">
+  // и создаёт глобальный объект window.WebApp с данными запуска.
+  function tryWebApp() {
+    var app = window.WebApp;
+    if (!app || !app.initDataUnsafe || !app.initDataUnsafe.user) return false;
+    var u = app.initDataUnsafe.user;
+    state.inMax = true;
+    state.userId = u.id;
+    state.userName = [u.first_name, u.last_name].filter(Boolean).join(" ");
+    return true;
   }
 
-  function tryBridge() {
-    var bridge = findBridge();
-    if (!bridge) return false;
-    // TODO: заменить на реальный метод моста из документации
-    if (typeof bridge.getMe === "function") {
-      try {
-        var me = bridge.getMe();
-        if (me && me.user_id) {
-          state.inMax = true;
-          state.userId = me.user_id;
-          state.userName = me.name || "";
-          return true;
-        }
-      } catch (e) { /* мост есть, метод ещё не ответили — повторим ниже */ }
-    }
-    return false;
-  }
-
+  // Запасной путь: данные могут прийти в адресе страницы.
   function tryUrlParams() {
-    // Запасной путь: MAX может передавать данные через query или #hash
     var params = new URLSearchParams(location.search);
-    var hash = location.hash.indexOf("?") !== -1
-      ? new URLSearchParams(location.hash.split("?")[1]) : null;
-    var uid = params.get("user_id") || (hash && hash.get("user_id"));
-    if (uid) {
-      state.inMax = true;
-      state.userId = uid;
-      state.userName = params.get("name") || (hash && hash.get("name")) || "";
-      return true;
-    }
-    return false;
+    var uid = params.get("user_id");
+    if (!uid) return false;
+    state.inMax = true;
+    state.userId = uid;
+    state.userName = params.get("name") || "";
+    return true;
   }
 
   function ready() {
@@ -150,10 +131,10 @@
     document.dispatchEvent(new Event("max:ready")); // точка для будущих модулей
   }
 
-  // Несколько попыток: мост может инициализироваться с задержкой.
+  // Мост может инициализироваться с задержкой — пробуем несколько раз.
   var attempts = 0;
   function detect() {
-    if (tryBridge() || tryUrlParams()) { ready(); return; }
+    if (tryWebApp() || tryUrlParams()) { ready(); return; }
     attempts++;
     if (attempts < 10) { setTimeout(detect, 500); return; }
     setStatus(false,
