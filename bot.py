@@ -24,7 +24,7 @@ API_URL = "https://platform-api2.max.ru"  # актуальный домен Bot 
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 PORT = int(os.getenv("PORT", "3000"))
 MARKER_FILE = Path(DATA_DIR) / "marker.txt"
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = Path(__file__).parent
 
 logging.basicConfig(
     level=logging.INFO,
